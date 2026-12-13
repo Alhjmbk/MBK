@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Next.js generated files
+.next/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Build output
+out/
+build/
+dist/

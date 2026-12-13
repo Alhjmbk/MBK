@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+@theme {
+  --color-pitch-50: #f2fbf5;
+  --color-pitch-100: #dcf5e5;
+  --color-pitch-200: #bbe9cb;
+  --color-pitch-300: #8cd7a8;
+  --color-pitch-400: #55bd7f;
+  --color-pitch-500: #2fa263;
+  --color-pitch-600: #1f844f;
+  --color-pitch-700: #1a6a41;
+  --color-pitch-800: #185437;
+  --color-pitch-900: #14462f;
+  --color-pitch-950: #0a2719;
+
+  --color-jbn-50: #f0f9ff;
+  --color-jbn-100: #e0f4fe;
+  --color-jbn-200: #b9e8fe;
+  --color-jbn-300: #7cd6fd;
+  --color-jbn-400: #35B6E6;
+  --color-jbn-500: #2AA5D8;
+  --color-jbn-600: #1d84b5;
+  --color-jbn-700: #1A2E6B;
+  --color-jbn-800: #0A2A6B;
+  --color-jbn-900: #0A2A6B;
+  --color-jbn-950: #071d4d;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  background-color: #ffffff;
+}
+
+body {
+  background-color: #ffffff;
+  color: #111827;
+  font-family:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-rise {
+  animation: rise 0.28s ease-out both;
+}
