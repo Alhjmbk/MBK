@@ -1,4 +1,4 @@
-import { pool } from "@/db";
+import { getPool } from "@/db";
 
 let ensured: Promise<void> | null = null;
 
@@ -8,7 +8,7 @@ let ensured: Promise<void> | null = null;
 export function ensureSchema(): Promise<void> {
   if (!ensured) {
     ensured = (async () => {
-      const client = await pool.connect();
+      const client = await getPool().connect();
       try {
         await client.query(`
           CREATE TABLE IF NOT EXISTS residents (

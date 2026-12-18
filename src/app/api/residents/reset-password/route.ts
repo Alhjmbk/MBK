@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { eq, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { getDb } from "@/db";
 import { residents } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
 import { toResidentDTO } from "@/lib/serialize";
@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
 
   try {
     await ensureSchema();
-    const [existing] = await db
+    const [existing] = await getDb()
       .select()
       .from(residents)
       .where(sql`lower(${residents.email}) = lower(${email})`)
@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const [updated] = await db
+    const [updated] = await getDb()
       .update(residents)
       .set({ passwordHash: newPassword })
       .where(eq(residents.id, existing.id))

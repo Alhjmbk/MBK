@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { eq, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { getDb } from "@/db";
 import { residents } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
 import { extractRequestToken, verifyAdminToken } from "@/lib/auth";
@@ -56,11 +56,11 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 
   let target;
   if (Number.isFinite(numericId) && numericId > 0) {
-    const [row] = await db.select().from(residents).where(eq(residents.id, numericId)).limit(1);
+    const [row] = await getDb().select().from(residents).where(eq(residents.id, numericId)).limit(1);
     target = row;
   }
   if (!target && emailParam) {
-    const [row] = await db
+    const [row] = await getDb()
       .select()
       .from(residents)
       .where(sql`lower(${residents.email}) = lower(${emailParam})`)
@@ -81,7 +81,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     const houseNo = typeof raw.houseNo === "string" ? raw.houseNo.trim() : "";
     const password =
       typeof raw.password === "string" && raw.password ? raw.password : "JBN1234";
-    const [created] = await db
+    const [created] = await getDb()
       .insert(residents)
       .values({
         fullName,
@@ -100,7 +100,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ error: "Registration not found." }, { status: 404 });
   }
 
-  const [updated] = await db
+  const [updated] = await getDb()
     .update(residents)
     .set({ status: rawStatus })
     .where(eq(residents.id, target.id))

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
-import { db } from "@/db";
+import { getDb } from "@/db";
 import { bookings } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
 import { extractRequestToken, verifyAdminToken } from "@/lib/auth";
@@ -45,7 +45,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ error: "`verified` must be a boolean." }, { status: 400 });
   }
 
-  const [row] = await db
+  const [row] = await getDb()
     .update(bookings)
     .set({ verified })
     .where(eq(bookings.id, bookingId))
@@ -72,7 +72,7 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ error: "Invalid booking id." }, { status: 400 });
   }
 
-  const [row] = await db
+  const [row] = await getDb()
     .delete(bookings)
     .where(eq(bookings.id, bookingId))
     .returning({ id: bookings.id });

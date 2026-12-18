@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { sql } from "drizzle-orm";
-import { db } from "@/db";
+import { getDb } from "@/db";
 import { emailNotifications, residents } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
 import { toEmailNotificationDTO, toResidentDTO } from "@/lib/serialize";
@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
 
   try {
     await ensureSchema();
-    const [row] = await db
+    const [row] = await getDb()
       .select()
       .from(residents)
       .where(sql`lower(${residents.email}) = lower(${email})`)
@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const emails = await db
+    const emails = await getDb()
       .select()
       .from(emailNotifications)
       .where(sql`lower(${emailNotifications.recipientEmail}) = lower(${email})`);

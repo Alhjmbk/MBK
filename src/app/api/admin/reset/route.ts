@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { pool } from "@/db";
+import { getPool } from "@/db";
 import { ensureSchema } from "@/db/bootstrap";
 import { extractRequestToken, verifyAdminToken } from "@/lib/auth";
 
@@ -17,7 +17,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const client = await pool.connect();
+  const client = await getPool().connect();
   try {
     await client.query("TRUNCATE TABLE bookings RESTART IDENTITY;");
     await client.query("TRUNCATE TABLE residents RESTART IDENTITY;");

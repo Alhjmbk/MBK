@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { desc, eq, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { getDb } from "@/db";
 import { emailNotifications, residents } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
 import { extractRequestToken, verifyAdminToken } from "@/lib/auth";
@@ -30,12 +30,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const regRows = await db
+  const regRows = await getDb()
     .select()
     .from(residents)
     .orderBy(desc(residents.createdAt));
 
-  const emailRows = await db
+  const emailRows = await getDb()
     .select()
     .from(emailNotifications)
     .orderBy(desc(emailNotifications.createdAt));
@@ -89,7 +89,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const [existing] = await db
+  const [existing] = await getDb()
     .select()
     .from(residents)
     .where(sql`lower(${residents.email}) = lower(${email})`)
@@ -98,7 +98,7 @@ export async function POST(request: NextRequest) {
   let savedRow;
   const previousStatus = existing?.status;
   if (existing) {
-    const [updated] = await db
+    const [updated] = await getDb()
       .update(residents)
       .set({
         fullName,
@@ -111,7 +111,7 @@ export async function POST(request: NextRequest) {
       .returning();
     savedRow = updated;
   } else {
-    const [created] = await db
+    const [created] = await getDb()
       .insert(residents)
       .values({
         fullName,

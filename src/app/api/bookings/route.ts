@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { and, desc, eq, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { getDb } from "@/db";
 import { bookings, emailNotifications, residents } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
 import { toBookingDTO, toEmailNotificationDTO, toResidentDTO } from "@/lib/serialize";
@@ -19,17 +19,17 @@ export async function GET(request: NextRequest) {
     await ensureSchema();
 
     if (email) {
-      const rows = await db
+      const rows = await getDb()
         .select()
         .from(bookings)
         .where(sql`lower(${bookings.email}) = lower(${email})`)
         .orderBy(bookings.date, bookings.slot);
-      const [regRow] = await db
+      const [regRow] = await getDb()
         .select()
         .from(residents)
         .where(sql`lower(${residents.email}) = lower(${email})`)
         .limit(1);
-      const emailRows = await db
+      const emailRows = await getDb()
         .select()
         .from(emailNotifications)
         .where(sql`lower(${emailNotifications.recipientEmail}) = lower(${email})`)
@@ -46,7 +46,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (fullName) {
-      const rows = await db
+      const rows = await getDb()
         .select()
         .from(bookings)
         .where(sql`lower(${bookings.fullName}) = lower(${fullName})`)
@@ -64,7 +64,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const rows = await db
+    const rows = await getDb()
       .select({ court: bookings.court, slot: bookings.slot })
       .from(bookings)
       .where(eq(bookings.date, date));
@@ -102,7 +102,7 @@ export async function POST(request: NextRequest) {
         ? input.residentId
         : 0;
 
-    const [created] = await db
+    const [created] = await getDb()
       .insert(bookings)
       .values({
         residentId: numericResidentId,
@@ -122,7 +122,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ booking: toBookingDTO(created) }, { status: 201 });
     }
 
-    const [existing] = await db
+    const [existing] = await getDb()
       .select()
       .from(bookings)
       .where(
@@ -163,7 +163,7 @@ export async function DELETE(request: NextRequest) {
     if (!Number.isFinite(bookingId)) {
       return NextResponse.json({ error: "Invalid booking id." }, { status: 400 });
     }
-    await db.delete(bookings).where(eq(bookings.id, bookingId));
+    await getDb().delete(bookings).where(eq(bookings.id, bookingId));
     return NextResponse.json({ ok: true, id: bookingId });
   } catch {
     return NextResponse.json({ error: "Could not delete booking on server." }, { status: 503 });

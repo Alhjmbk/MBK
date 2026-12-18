@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { desc } from "drizzle-orm";
-import { db } from "@/db";
+import { getDb } from "@/db";
 import { bookings } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
 import { extractRequestToken, verifyAdminToken } from "@/lib/auth";
@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const rows = await db
+  const rows = await getDb()
     .select()
     .from(bookings)
     .orderBy(desc(bookings.date), bookings.court, bookings.slot);

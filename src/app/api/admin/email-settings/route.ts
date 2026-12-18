@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { db } from "@/db";
+import { getDb } from "@/db";
 import { emailSettings } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
 import { extractRequestToken, verifyAdminToken } from "@/lib/auth";
@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
     typeof body.testEmail === "string" ? body.testEmail.trim().toLowerCase() : "";
 
   const current = await getActiveEmailSettings();
-  await db.insert(emailSettings).values({
+  await getDb().insert(emailSettings).values({
     provider: resendApiKey ? "resend" : "smtp",
     smtpHost,
     smtpPort,
