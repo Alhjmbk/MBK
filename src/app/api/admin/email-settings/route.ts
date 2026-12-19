@@ -77,7 +77,7 @@ export async function POST(request: NextRequest) {
 
   let testResult = null;
   if (testEmail && testEmail.includes("@")) {
-    testResult = await submitApprovalEmail(testEmail, randomUUID());
+    testResult = await submitApprovalEmail({ email: testEmail, fullName: "Resident" }, randomUUID());
   }
 
   return NextResponse.json({

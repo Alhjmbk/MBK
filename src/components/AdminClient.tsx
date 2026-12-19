@@ -1,13 +1,12 @@
 "use client";
 
-import { AUTH_EVENTS, getUser, handleAuthCallback, logout, onAuthChange } from "@netlify/identity";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import AdminMembers from "@/components/AdminMembers";
 import AdminSignIn from "@/components/AdminSignIn";
 import SiteHeader from "@/components/SiteHeader";
 import {
   COURTS,
-  EMAIL_APPROVED_MESSAGE,
+  EMAIL_APPROVAL_INTRO,
   EMAIL_APPROVED_SUBJECT,
   RESIDENT_LOCATIONS,
   SLOTS,
@@ -56,7 +55,6 @@ function approvalNotice(registration: ResidentRegistration, email?: EmailNotific
 export default function AdminClient() {
   const [ready, setReady] = useState(false);
   const [role, setRole] = useState<AdminRole | null>(null);
-  const [recoveryToken, setRecoveryToken] = useState<string | null>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [registrations, setRegistrations] = useState<ResidentRegistration[]>([]);
   const [emails, setEmails] = useState<EmailNotification[]>([]);
@@ -115,37 +113,30 @@ export default function AdminClient() {
     }
   }, [endSession]);
 
-  const loadSession = useCallback(async () => {
-    const response = await bookingFetch("/api/admin/session");
-    if (response.status === 401) return false;
-    if (!response.ok) throw new Error("Could not load admin session.");
-    const data = await response.json() as { role: AdminRole };
+  const openDashboard = useCallback((role: AdminRole) => {
     setNotice(null);
-    setRole(data.role);
+    setRole(role);
     void fetchAdminData();
-    return true;
   }, [fetchAdminData]);
 
   useEffect(() => {
-    const authParams = new URLSearchParams(window.location.hash.slice(1));
+    let active = true;
     async function initialize() {
       try {
-        if (authParams.has("confirmation_token")) await handleAuthCallback();
-        const user = await getUser();
-        const token = authParams.get("recovery_token");
-        if (token) setRecoveryToken(token);
-        else if (user) await loadSession();
+        const response = await bookingFetch("/api/admin/session");
+        if (response.status === 401) return;
+        if (!response.ok) throw new Error("Could not load admin session.");
+        const data = await response.json() as { role: AdminRole };
+        if (active) openDashboard(data.role);
       } catch {
-        setNotice("Could not restore your session. Please sign in again.");
+        if (active) setNotice("Could not restore your session. Please sign in again.");
       } finally {
-        setReady(true);
+        if (active) setReady(true);
       }
     }
     void initialize();
-    return onAuthChange((event) => {
-      if (event === AUTH_EVENTS.LOGOUT) endSession();
-    });
-  }, [endSession, loadSession]);
+    return () => { active = false; };
+  }, [openDashboard]);
 
   useEffect(() => {
     if (!role) return;
@@ -162,8 +153,8 @@ export default function AdminClient() {
 
   async function handleLogout() {
     try {
-      await logout();
-      setRecoveryToken(null);
+      const response = await bookingFetch("/api/admin/session", { method: "DELETE" });
+      if (!response.ok) throw new Error("Could not sign out.");
       endSession();
     } catch {
       setNotice("Could not sign out. Please try again.");
@@ -314,7 +305,7 @@ export default function AdminClient() {
     );
   }
 
-  if (!role) return <AdminSignIn onSignIn={loadSession} message={notice} recoveryToken={recoveryToken} />;
+  if (!role) return <AdminSignIn onSignIn={openDashboard} message={notice} />;
 
   /* ----------------------------- Dashboard view ---------------------------- */
   return (
@@ -408,7 +399,7 @@ export default function AdminClient() {
                 Resident Registrations ({registrations.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Approving sends email: “{EMAIL_APPROVED_SUBJECT}” — “{EMAIL_APPROVED_MESSAGE}”.
+                Approving sends email: “{EMAIL_APPROVED_SUBJECT}” — “{EMAIL_APPROVAL_INTRO}”
               </p>
             </div>
           </div>

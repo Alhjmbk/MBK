@@ -30,10 +30,13 @@ export const EMAIL_SENDER_NAME =
   "Julius Berger Nigeria / JBN Sports Club";
 
 export const EMAIL_APPROVED_SUBJECT =
-  "Your JBN Registration Approved";
+  "Your JBN Padel Registration Has Been Approved";
 
 export const EMAIL_APPROVED_MESSAGE =
   "Your registration has been confirmed, you can now login and book the Padel Court";
+
+export const EMAIL_APPROVAL_INTRO =
+  "Good news! JBN Padel has approved your registration.";
 
 export const EMAIL_REJECTED_SUBJECT =
   "Your JBN Registration Status Update";
