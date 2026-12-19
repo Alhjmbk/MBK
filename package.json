@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@netlify/identity": "^2.0.1",
     "@playwright/test": "^1.65.2",
     "@types/nodemailer": "^8.0.2",
     "dotenv": "17.3.1",

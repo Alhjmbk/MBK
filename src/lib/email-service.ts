@@ -1,6 +1,6 @@
 import nodemailer from "nodemailer";
 import { desc } from "drizzle-orm";
-import { db } from "@/db";
+import { getDb } from "@/db";
 import { emailNotifications, emailSettings } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
 import { toEmailNotificationDTO } from "@/lib/serialize";
@@ -75,7 +75,7 @@ function buildHtmlEmail(input: {
 
 export async function getActiveEmailSettings() {
   await ensureSchema();
-  const rows = await db
+  const rows = await getDb()
     .select()
     .from(emailSettings)
     .orderBy(desc(emailSettings.id))
@@ -221,7 +221,7 @@ export async function sendAndRecordResidentEmail(input: {
     }
   }
 
-  const [saved] = await db
+  const [saved] = await getDb()
     .insert(emailNotifications)
     .values({
       recipientEmail: input.recipientEmail.trim().toLowerCase(),

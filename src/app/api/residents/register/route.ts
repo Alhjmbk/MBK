@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { eq, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { and, eq, ne, sql } from "drizzle-orm";
+import { getDb } from "@/db";
 import { residents } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
 import { toResidentDTO } from "@/lib/serialize";
@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
 
   try {
     await ensureSchema();
-    const [existing] = await db
+    const [existing] = await getDb()
       .select()
       .from(residents)
       .where(sql`lower(${residents.email}) = lower(${email})`)
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
           { status: 409 },
         );
       }
-      const [updated] = await db
+      const [updated] = await getDb()
         .update(residents)
         .set({
           fullName,
@@ -74,9 +74,14 @@ export async function POST(request: NextRequest) {
           houseNo,
           passwordHash: password,
           status: "PENDING",
+          approvalEmailKey: null,
         })
-        .where(eq(residents.id, existing.id))
+        .where(and(eq(residents.id, existing.id), ne(residents.status, "APPROVED")))
         .returning();
+
+      if (!updated) {
+        return NextResponse.json({ error: "This account has been approved. Please sign in." }, { status: 409 });
+      }
 
       return NextResponse.json(
         {
@@ -87,7 +92,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const [created] = await db
+    const [created] = await getDb()
       .insert(residents)
       .values({
         fullName,
