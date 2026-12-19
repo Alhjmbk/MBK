@@ -16,6 +16,7 @@ function dateAhead(days = 25) {
 async function loginAdmin(page: Page) {
   await page.goto("/admin");
   await expect(page.getByRole("heading", { name: "Admin Access" })).toBeVisible();
+  await expect(page.getByText(/activate your login|forgot password/i)).toHaveCount(0);
   await page.getByLabel("Admin email").fill(adminEmail!);
   const pwInput = page.getByLabel("Password", { exact: true });
   await expect(pwInput).toHaveAttribute("type", "password");
@@ -40,7 +41,7 @@ test("Resident registers, receives approval through Resend, and books a court", 
   context,
   page: resident,
 }) => {
-  test.skip(!adminEmail || !adminPassword || !approvalRecipient, "Requires a test deployment with a verified admin and a test inbox.");
+  test.skip(!adminEmail || !adminPassword || !approvalRecipient, "Requires a test deployment with designated admin credentials and a test inbox.");
   await resident.setViewportSize({ width: 1280, height: 860 });
   await resident.goto("/");
   await expect(resident.getByText("JBN PADEL", { exact: true }).first()).toBeVisible();

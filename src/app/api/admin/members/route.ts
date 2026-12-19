@@ -1,7 +1,7 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { adminMembers } from "@/db/schema";
-import { adminEmailKey, rejectUnauthorizedAdmin } from "@/lib/auth";
+import { getRosterEntry, regularAdminKeys, rejectUnauthorizedAdmin } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +13,9 @@ export async function GET(request: Request) {
     id: adminMembers.id,
     label: adminMembers.label,
     email: adminMembers.email,
-  }).from(adminMembers).where(eq(adminMembers.role, "admin")).orderBy(adminMembers.id);
+  }).from(adminMembers)
+    .where(and(eq(adminMembers.role, "admin"), inArray(adminMembers.emailKey, regularAdminKeys)))
+    .orderBy(adminMembers.id);
 
   return Response.json({ members }, { headers: { "Cache-Control": "no-store" } });
 }
@@ -28,8 +30,13 @@ export async function POST(request: Request) {
     return Response.json({ error: "Enter a valid email address." }, { status: 400 });
   }
 
+  const entry = getRosterEntry(email);
+  if (!entry || entry.role !== "admin") {
+    return Response.json({ error: "Only the two designated Admin addresses can be granted access." }, { status: 400 });
+  }
+
   const [member] = await getDb().insert(adminMembers)
-    .values({ emailKey: adminEmailKey(email), email, label: "Admin", role: "admin" })
+    .values({ ...entry, email })
     .onConflictDoNothing({ target: adminMembers.emailKey })
     .returning({ id: adminMembers.id });
 

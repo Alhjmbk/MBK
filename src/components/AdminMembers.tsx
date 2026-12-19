@@ -42,7 +42,7 @@ export default function AdminMembers() {
       const data = await response.json() as { error?: string };
       if (!response.ok) throw new Error(data.error ?? "Could not update admin access.");
       if (method === "POST") setEmail("");
-      setMessage(method === "POST" ? "Access granted. Share the Admin page with this person so they can activate their login." : "Admin access removed.");
+      setMessage(method === "POST" ? "Access granted. This Admin can sign in now." : "Admin access removed.");
       setMembers(await fetchMembers());
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not update admin access.");
@@ -59,7 +59,7 @@ export default function AdminMembers() {
   return (
     <section aria-labelledby="admin-members-heading" className="mt-6 rounded-3xl border border-jbn-100 bg-white p-5 shadow-sm sm:p-6">
       <h2 id="admin-members-heading" className="text-xl font-black text-jbn-950">Manage Admins</h2>
-      <p className="mt-1 text-sm text-slate-600">Grant or revoke access for regular Admins. Each person signs in with their own verified email.</p>
+      <p className="mt-1 text-sm text-slate-600">Grant or revoke access for either of the two designated Admins.</p>
       <form onSubmit={add} className="mt-4 flex flex-wrap items-end gap-2">
         <label className="min-w-0 flex-1 text-sm font-bold text-slate-700">
           Admin email
@@ -72,7 +72,7 @@ export default function AdminMembers() {
         <ul className="mt-4 divide-y divide-slate-100">
           {members.length === 0 ? <li className="py-3 text-sm text-slate-600">No regular Admins.</li> : members.map((member) => (
             <li key={member.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-              <span className="break-all text-sm font-semibold text-slate-800">{member.email ?? `${member.label} · Not yet activated`}</span>
+              <span className="break-all text-sm font-semibold text-slate-800">{member.email ?? member.label}</span>
               <button type="button" disabled={busy} onClick={() => {
                 if (window.confirm(`Remove access for ${member.email ?? member.label}?`)) void change("DELETE", { id: member.id });
               }} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-60">Remove access</button>

@@ -1,5 +1,7 @@
 import {
   boolean,
+  index,
+  integer,
   pgTable,
   serial,
   text,
@@ -35,6 +37,12 @@ export const adminMembers = pgTable("admin_members", {
   label: text("label").notNull(),
   role: text("role", { enum: ["super_admin", "admin"] }).notNull(),
 });
+
+export const adminSessions = pgTable("admin_sessions", {
+  tokenHash: text("token_hash").primaryKey(),
+  memberId: integer("member_id").notNull().references(() => adminMembers.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (table) => [index("admin_sessions_expires_at_idx").on(table.expiresAt)]);
 
 export const bookings = pgTable(
   "bookings",
