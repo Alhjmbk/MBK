@@ -6,7 +6,7 @@ import PasswordInput from "@/components/PasswordInput";
 import SiteHeader, { JbnLogo } from "@/components/SiteHeader";
 
 type Mode = "login" | "activate" | "forgot" | "recover";
-type Activation = { email?: string; error?: string };
+type Activation = { email?: string; alreadyActive?: boolean; error?: string };
 const activationEndpoint = "/.netlify/functions/super-admin-activation";
 
 export default function AdminSignIn({ onSignIn, message, recoveryToken }: {
@@ -31,7 +31,14 @@ export default function AdminSignIn({ onSignIn, message, recoveryToken }: {
       .then(async (response) => {
         if (!response.ok) throw new Error("Activation check failed.");
         const result = await response.json() as Activation;
-        if (!controller.signal.aborted) setActivation(result);
+        if (controller.signal.aborted) return;
+        if (result.alreadyActive && result.email) {
+          setMode("login");
+          setEmail(result.email);
+          setFeedback("Your Super Admin account is already active. Sign in with your existing password.");
+          return;
+        }
+        setActivation(result);
       })
       .catch(() => {
         if (!controller.signal.aborted) setActivation({ error: "Could not check activation. Try again in a moment." });
@@ -45,6 +52,14 @@ export default function AdminSignIn({ onSignIn, message, recoveryToken }: {
     setPassword("");
     setFeedback(null);
     if (mode === "recover") window.history.replaceState(null, "", window.location.pathname);
+  }
+
+  async function openDashboard() {
+    try {
+      if (!await onSignIn()) setFeedback("This signed-in account does not have admin access.");
+    } catch {
+      setFeedback("Signed in, but the Admin Dashboard could not be loaded. Try again shortly.");
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -73,12 +88,11 @@ export default function AdminSignIn({ onSignIn, message, recoveryToken }: {
           switchMode("login");
           try {
             await login(result.email, password);
-            if (await onSignIn()) return;
           } catch {
             setFeedback("Your password is set. Sign in with your new password.");
             return;
           }
-          setFeedback("Your password is set, but the admin session could not be loaded. Try signing in again.");
+          await openDashboard();
         } else {
           await signup(email.trim(), password);
           setPassword("");
@@ -94,7 +108,7 @@ export default function AdminSignIn({ onSignIn, message, recoveryToken }: {
         } else {
           await login(email.trim(), password);
         }
-        if (!await onSignIn()) setFeedback("This verified account does not have admin access.");
+        await openDashboard();
       }
     } catch (error) {
       if (error instanceof AuthError && error.status === 429) {

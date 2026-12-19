@@ -19,7 +19,7 @@ export async function findAdminMember(email: string) {
 
 export async function getAdminMember() {
   const user = await getUser();
-  if (!user?.email || !user.confirmedAt) return null;
+  if (!user?.id || !user.email) return null;
 
   const email = user.email.trim().toLowerCase();
   const member = await findAdminMember(email);

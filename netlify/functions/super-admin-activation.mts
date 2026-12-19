@@ -35,7 +35,10 @@ export default async function activateSuperAdmin(
       if (request.method === "GET") return reply({});
       return reply({ error: "Sign into Netlify with your assigned Super Admin email to continue." }, 403);
     }
-    if (request.method === "GET") return reply({ email });
+    if (request.method === "GET") {
+      const existing = await findIdentityUser(email);
+      return reply({ email, alreadyActive: Boolean(existing?.confirmedAt) });
+    }
 
     const body = await request.json().catch(() => null);
     const password = body?.password;
