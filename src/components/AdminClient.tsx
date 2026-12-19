@@ -21,8 +21,7 @@ import {
 import { useColorVersion } from "@/lib/theme-store";
 import { clearAllLocalData, refreshBookings } from "@/lib/booking-store";
 import { bookingFetch } from "@/lib/booking-sync";
-
-type AdminRole = "super_admin" | "admin";
+import { adminSessionFetch, readAdminSession, type AdminRole } from "@/lib/admin-session";
 
 type RegistrationResult = {
   registration?: ResidentRegistration;
@@ -97,8 +96,12 @@ export default function AdminClient() {
       ]);
       if (requestId !== latestRequest.current) return;
       if ([bookingsResponse, registrationsResponse].some((response) => response.status === 401)) {
-        endSession("Your admin session has ended. Please sign in again.");
-        return;
+        const activeRole = await readAdminSession();
+        if (requestId !== latestRequest.current) return;
+        if (!activeRole) {
+          endSession("Your admin session has ended. Please sign in again.");
+          return;
+        }
       }
       if (!bookingsResponse.ok || !registrationsResponse.ok) throw new Error("Could not refresh admin data.");
       const [bookingData, registrationData] = await Promise.all([bookingsResponse.json(), registrationsResponse.json()]);
@@ -123,11 +126,8 @@ export default function AdminClient() {
     let active = true;
     async function initialize() {
       try {
-        const response = await bookingFetch("/api/admin/session");
-        if (response.status === 401) return;
-        if (!response.ok) throw new Error("Could not load admin session.");
-        const data = await response.json() as { role: AdminRole };
-        if (active) openDashboard(data.role);
+        const activeRole = await readAdminSession();
+        if (active && activeRole) openDashboard(activeRole);
       } catch {
         if (active) setNotice("Could not restore your session. Please sign in again.");
       } finally {
@@ -153,7 +153,7 @@ export default function AdminClient() {
 
   async function handleLogout() {
     try {
-      const response = await bookingFetch("/api/admin/session", { method: "DELETE" });
+      const response = await adminSessionFetch({ method: "DELETE" });
       if (!response.ok) throw new Error("Could not sign out.");
       endSession();
     } catch {
@@ -167,7 +167,7 @@ export default function AdminClient() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (response.status === 401) {
+    if (response.status === 401 && !(await readAdminSession())) {
       endSession("Your admin session has ended. Please sign in again.");
       return false;
     }

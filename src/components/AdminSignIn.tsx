@@ -3,10 +3,10 @@
 import { useState, type FormEvent } from "react";
 import PasswordInput from "@/components/PasswordInput";
 import SiteHeader, { JbnLogo } from "@/components/SiteHeader";
-import { bookingFetch } from "@/lib/booking-sync";
+import { adminSessionFetch, readAdminSession, type AdminRole } from "@/lib/admin-session";
 
 export default function AdminSignIn({ onSignIn, message }: {
-  onSignIn: (role: "super_admin" | "admin") => void;
+  onSignIn: (role: AdminRole) => void;
   message: string | null;
 }) {
   const [email, setEmail] = useState("");
@@ -19,7 +19,7 @@ export default function AdminSignIn({ onSignIn, message }: {
     setBusy(true);
     setFeedback(null);
     try {
-      const response = await bookingFetch("/api/admin/session", {
+      const response = await adminSessionFetch({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
@@ -33,7 +33,11 @@ export default function AdminSignIn({ onSignIn, message }: {
         return;
       }
       if (!response.ok) throw new Error("Could not sign in.");
-      const { role } = await response.json() as { role: "super_admin" | "admin" };
+      const role = await readAdminSession();
+      if (!role) {
+        setFeedback("Your browser did not establish the admin session. Allow cookies for this site and try again.");
+        return;
+      }
       onSignIn(role);
     } catch {
       setFeedback("Could not sign in. Please try again.");

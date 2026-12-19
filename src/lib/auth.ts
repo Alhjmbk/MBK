@@ -5,7 +5,7 @@ import { cookies } from "next/headers";
 import { getDb } from "@/db";
 import { adminMembers, adminSessions } from "@/db/schema";
 
-export const adminSessionCookie = "jbn-admin-session";
+export const adminSessionCookie = "jbn-admin-dashboard-session";
 export const adminSessionLifetime = 8 * 60 * 60;
 
 const adminRoster = new Map<string, { label: string; role: "super_admin" | "admin" }>([
