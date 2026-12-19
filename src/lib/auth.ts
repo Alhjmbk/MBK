@@ -8,22 +8,27 @@ export function adminEmailKey(email: string) {
   return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
 }
 
-export async function getAdminMember() {
-  const user = await getUser();
-  if (!user?.email || !user.confirmedAt) return null;
-
-  const email = user.email.trim().toLowerCase();
+export async function findAdminMember(email: string) {
   const [member] = await getDb()
     .select()
     .from(adminMembers)
     .where(eq(adminMembers.emailKey, adminEmailKey(email)))
     .limit(1);
+  return member ?? null;
+}
+
+export async function getAdminMember() {
+  const user = await getUser();
+  if (!user?.email || !user.confirmedAt) return null;
+
+  const email = user.email.trim().toLowerCase();
+  const member = await findAdminMember(email);
 
   if (member && !member.email) {
     await getDb().update(adminMembers).set({ email }).where(eq(adminMembers.id, member.id));
   }
 
-  return member ?? null;
+  return member;
 }
 
 export async function rejectUnauthorizedAdmin(request: Request, superOnly = false) {
