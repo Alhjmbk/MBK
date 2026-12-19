@@ -14,8 +14,8 @@ const headers = { "Cache-Control": "no-store" };
 const cookieOptions = {
   httpOnly: true,
   secure: process.env.NODE_ENV === "production",
-  sameSite: "strict",
-  path: "/api/admin",
+  sameSite: "lax",
+  path: "/",
 } as const;
 
 export async function GET() {
