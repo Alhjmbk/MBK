@@ -22,7 +22,6 @@ export type Slot = (typeof SLOTS)[number];
 
 export const RESIDENT_LOCATIONS = ["Utako", "Gwarimpa"] as const;
 
-export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "JBN2026";
 
 export const REGISTRATION_SUBMITTED_MESSAGE =
   "Your registration has been submitted, waiting for Admin approval";
@@ -72,6 +71,7 @@ export type ResidentRegistration = {
   createdAt: string;
   serverId?: number;
   needsSync?: boolean;
+  approvalEmailPending?: boolean;
 };
 
 export type EmailNotification = {

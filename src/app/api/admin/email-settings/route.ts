@@ -2,31 +2,16 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getDb } from "@/db";
 import { emailSettings } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
-import { extractRequestToken, verifyAdminToken } from "@/lib/auth";
-import {
-  getActiveEmailSettings,
-  sendAndRecordResidentEmail,
-} from "@/lib/email-service";
-import {
-  EMAIL_APPROVED_MESSAGE,
-  EMAIL_APPROVED_SUBJECT,
-} from "@/lib/constants";
+import { rejectUnauthorizedAdmin } from "@/lib/auth";
+import { getActiveEmailSettings } from "@/lib/email-service";
+import { submitApprovalEmail } from "@/lib/approval-email";
+import { randomUUID } from "node:crypto";
 
 export const dynamic = "force-dynamic";
 
-function authorized(request: NextRequest): boolean {
-  return verifyAdminToken(
-    extractRequestToken(
-      request.headers.get("authorization"),
-      request.nextUrl.searchParams.get("token"),
-    ),
-  );
-}
-
 export async function GET(request: NextRequest) {
-  if (!authorized(request)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = await rejectUnauthorizedAdmin(request, true);
+  if (denied) return denied;
   const cfg = await getActiveEmailSettings();
   return NextResponse.json({
     settings: {
@@ -43,9 +28,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!authorized(request)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = await rejectUnauthorizedAdmin(request, true);
+  if (denied) return denied;
   await ensureSchema();
 
   let raw: unknown;
@@ -93,14 +77,7 @@ export async function POST(request: NextRequest) {
 
   let testResult = null;
   if (testEmail && testEmail.includes("@")) {
-    testResult = await sendAndRecordResidentEmail({
-      recipientEmail: testEmail,
-      recipientName: "JBN Resident",
-      subject: EMAIL_APPROVED_SUBJECT,
-      body: EMAIL_APPROVED_MESSAGE,
-      type: "APPROVED",
-      originUrl: request.headers.get("origin") ?? undefined,
-    });
+    testResult = await submitApprovalEmail(testEmail, randomUUID());
   }
 
   return NextResponse.json({

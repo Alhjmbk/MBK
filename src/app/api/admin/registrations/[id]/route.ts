@@ -1,127 +1,61 @@
-import { NextResponse, type NextRequest } from "next/server";
-import { eq, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { residents } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
-import { extractRequestToken, verifyAdminToken } from "@/lib/auth";
+import { rejectUnauthorizedAdmin } from "@/lib/auth";
 import { toResidentDTO } from "@/lib/serialize";
-import {
-  EMAIL_APPROVED_MESSAGE,
-  EMAIL_APPROVED_SUBJECT,
-  EMAIL_REJECTED_MESSAGE,
-  EMAIL_REJECTED_SUBJECT,
-} from "@/lib/constants";
+import { EMAIL_REJECTED_MESSAGE, EMAIL_REJECTED_SUBJECT } from "@/lib/constants";
 import { sendAndRecordResidentEmail } from "@/lib/email-service";
+import { sendPendingApproval } from "@/lib/approval-email";
 
 export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-function authorized(request: NextRequest): boolean {
-  return verifyAdminToken(
-    extractRequestToken(
-      request.headers.get("authorization"),
-      request.nextUrl.searchParams.get("token"),
-    ),
-  );
-}
-
-/** PATCH /api/admin/registrations/:id — Approve or Reject a resident registration & send email */
-export async function PATCH(request: NextRequest, context: RouteContext) {
-  await ensureSchema();
-
-  if (!authorized(request)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+export async function PATCH(request: Request, context: RouteContext) {
+  const denied = await rejectUnauthorizedAdmin(request);
+  if (denied) return denied;
 
   const { id } = await context.params;
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  const residentId = Number(id);
+  const body = await request.json().catch(() => null);
+  const status = body?.status;
+  if (!/^\d+$/.test(id) || residentId < 1 || residentId > 2147483647) {
+    return Response.json({ error: "Invalid resident ID." }, { status: 400 });
+  }
+  if (status !== "APPROVED" && status !== "REJECTED") {
+    return Response.json({ error: "Status must be APPROVED or REJECTED." }, { status: 400 });
   }
 
-  const raw = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-  const rawStatus = typeof raw.status === "string" ? raw.status.toUpperCase() : "";
-  if (rawStatus !== "APPROVED" && rawStatus !== "REJECTED") {
-    return NextResponse.json(
-      { error: "Status must be APPROVED or REJECTED." },
-      { status: 400 },
-    );
-  }
+  await ensureSchema();
+  const [existing] = await getDb().select().from(residents).where(eq(residents.id, residentId));
+  if (!existing) return Response.json({ error: "Registration not found." }, { status: 404 });
 
-  const numericId = Number.parseInt(id, 10);
-  const emailParam = typeof raw.email === "string" ? raw.email.trim().toLowerCase() : "";
-
-  let target;
-  if (Number.isFinite(numericId) && numericId > 0) {
-    const [row] = await getDb().select().from(residents).where(eq(residents.id, numericId)).limit(1);
-    target = row;
-  }
-  if (!target && emailParam) {
-    const [row] = await getDb()
-      .select()
-      .from(residents)
-      .where(sql`lower(${residents.email}) = lower(${emailParam})`)
-      .limit(1);
-    target = row;
-  }
-
-  // If registration existed only in localStorage and wasn't in DB yet, create it now
-  if (!target && emailParam) {
-    const fullName =
-      typeof raw.fullName === "string" && raw.fullName.trim()
-        ? raw.fullName.trim()
-        : emailParam.split("@")[0];
-    const location =
-      typeof raw.location === "string" && raw.location.trim()
-        ? raw.location.trim()
-        : "Utako";
-    const houseNo = typeof raw.houseNo === "string" ? raw.houseNo.trim() : "";
-    const password =
-      typeof raw.password === "string" && raw.password ? raw.password : "JBN1234";
-    const [created] = await getDb()
-      .insert(residents)
-      .values({
-        fullName,
-        phone: "",
-        email: emailParam,
-        location,
-        houseNo,
-        passwordHash: password,
-        status: rawStatus,
-      })
+  let updated = existing;
+  if (existing.status !== status) {
+    const [changed] = await getDb().update(residents)
+      .set({ status, approvalEmailKey: status === "APPROVED" ? randomUUID() : null })
+      .where(and(eq(residents.id, residentId), eq(residents.status, existing.status)))
       .returning();
-    target = created;
+    if (!changed) {
+      return Response.json({ error: "This registration changed. Refresh and try again." }, { status: 409 });
+    }
+    updated = changed;
   }
 
-  if (!target) {
-    return NextResponse.json({ error: "Registration not found." }, { status: 404 });
+  if (status === "APPROVED") {
+    const { registration, emailNotification } = await sendPendingApproval(updated);
+    return Response.json({ registration: toResidentDTO(registration), emailNotification });
   }
 
-  const [updated] = await getDb()
-    .update(residents)
-    .set({ status: rawStatus })
-    .where(eq(residents.id, target.id))
-    .returning();
-
-  const subject =
-    rawStatus === "APPROVED" ? EMAIL_APPROVED_SUBJECT : EMAIL_REJECTED_SUBJECT;
-  const emailBody =
-    rawStatus === "APPROVED" ? EMAIL_APPROVED_MESSAGE : EMAIL_REJECTED_MESSAGE;
-
-  const emailNotification = await sendAndRecordResidentEmail({
+  const emailNotification = existing.status === "REJECTED" ? null : await sendAndRecordResidentEmail({
     recipientEmail: updated.email,
     recipientName: updated.fullName,
-    subject,
-    body: emailBody,
-    type: rawStatus,
-    originUrl: request.headers.get("origin") ?? undefined,
+    subject: EMAIL_REJECTED_SUBJECT,
+    body: EMAIL_REJECTED_MESSAGE,
+    type: "REJECTED",
   });
 
-  return NextResponse.json({
-    registration: toResidentDTO(updated),
-    emailNotification,
-  });
+  return Response.json({ registration: toResidentDTO(updated), emailNotification });
 }

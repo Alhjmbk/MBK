@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { residents } from "@/db/schema";
 import { ensureSchema } from "@/db/bootstrap";
@@ -74,9 +74,14 @@ export async function POST(request: NextRequest) {
           houseNo,
           passwordHash: password,
           status: "PENDING",
+          approvalEmailKey: null,
         })
-        .where(eq(residents.id, existing.id))
+        .where(and(eq(residents.id, existing.id), ne(residents.status, "APPROVED")))
         .returning();
+
+      if (!updated) {
+        return NextResponse.json({ error: "This account has been approved. Please sign in." }, { status: 409 });
+      }
 
       return NextResponse.json(
         {

@@ -20,6 +20,7 @@ export function ensureSchema(): Promise<void> {
             house_no VARCHAR(80) NOT NULL DEFAULT '',
             password_hash VARCHAR(240) NOT NULL,
             status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+            approval_email_key UUID,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
           )
         `);

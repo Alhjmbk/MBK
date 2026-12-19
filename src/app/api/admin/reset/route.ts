@@ -1,21 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getPool } from "@/db";
 import { ensureSchema } from "@/db/bootstrap";
-import { extractRequestToken, verifyAdminToken } from "@/lib/auth";
+import { rejectUnauthorizedAdmin } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
+  const denied = await rejectUnauthorizedAdmin(request, true);
+  if (denied) return denied;
   await ensureSchema();
-  const isAuth = verifyAdminToken(
-    extractRequestToken(
-      request.headers.get("authorization"),
-      request.nextUrl.searchParams.get("token"),
-    ),
-  );
-  if (!isAuth) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
 
   const client = await getPool().connect();
   try {

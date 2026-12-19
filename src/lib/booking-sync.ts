@@ -1,16 +1,12 @@
 import type { Booking } from "@/lib/constants";
 import {
   getAllStoredBookings,
-  getStoredRegistrations,
   mergeServerBookings,
   mergeServerEmails,
   mergeServerRegistrations,
   updateStoredBooking,
 } from "@/lib/booking-store";
 
-export function adminBookingsUrl(path: string, token: string) {
-  return `${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
-}
 
 /** No dependency on newer AbortSignal.timeout browser APIs. */
 export async function bookingFetch(url: string, init?: RequestInit): Promise<Response> {
@@ -31,7 +27,7 @@ async function responseBody(res: Response): Promise<{ booking?: Booking; error?:
   }
 }
 
-async function syncOneBooking(id: Booking["id"], token?: string): Promise<void> {
+async function syncOneBooking(id: Booking["id"]): Promise<void> {
   let current = getAllStoredBookings().find((row) => row.id === id);
   if (!current || (!current.needsSync && current.serverId)) return;
   if (current.deleted && !current.serverId) return;
@@ -79,15 +75,9 @@ async function syncOneBooking(id: Booking["id"], token?: string): Promise<void> 
     return;
   }
 
-  // Either Admin or Resident can cancel a booking
-  const deleteUrl = token
-    ? adminBookingsUrl(`/api/admin/bookings/${current.serverId}`, token)
-    : `/api/bookings?id=${current.serverId}`;
-  const res = await bookingFetch(deleteUrl, {
+  const res = await bookingFetch(`/api/bookings?id=${current.serverId}`, {
     method: "DELETE",
-    headers: token
-      ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
-      : { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
   });
   if (!res.ok && res.status !== 404) {
     const data = await responseBody(res);
@@ -104,13 +94,13 @@ let queued: Promise<void> = Promise.resolve();
 
 /** LocalStorage is updated first. The database backup is independent of the
  * UI save, retried on page visits, focus, coming online and dashboard refresh. */
-export function syncStoredBookings(token?: string): Promise<void> {
+export function syncStoredBookings(): Promise<void> {
   queued = queued.catch(() => {}).then(async () => {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     for (const row of getAllStoredBookings()) {
       if (!row.needsSync || row.syncError || (row.deleted && !row.serverId)) continue;
       try {
-        await syncOneBooking(row.id, token);
+        await syncOneBooking(row.id);
       } catch {
         break;
       }
@@ -119,54 +109,9 @@ export function syncStoredBookings(token?: string): Promise<void> {
   return queued;
 }
 
-/** Sync local registrations with PostgreSQL (without re-triggering approval emails in a loop) */
-export async function syncRegistrationsWithServer(token: string): Promise<void> {
-  try {
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-    const localRegs = getStoredRegistrations();
-    for (const reg of localRegs) {
-      if (!reg.needsSync) continue;
-      if (!reg.serverId) {
-        const res = await bookingFetch(
-          adminBookingsUrl("/api/admin/registrations", token),
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify(reg),
-          },
-        );
-        if (res.ok) {
-          const data = (await res.json()) as { registration?: unknown };
-          if (data.registration) {
-            mergeServerRegistrations([data.registration]);
-          }
-        }
-      }
-    }
-    const res = await bookingFetch(
-      adminBookingsUrl("/api/admin/registrations", token),
-      {
-        headers: { Authorization: `Bearer ${token}` },
-      },
-    );
-    if (res.ok) {
-      const data = (await res.json()) as {
-        registrations?: unknown;
-        emails?: unknown;
-      };
-      mergeServerRegistrations(data.registrations);
-      mergeServerEmails(data.emails);
-    }
-  } catch {
-    /* local registrations and emails remain available */
-  }
-}
 
-export async function persistBookingWithoutStorage(id: Booking["id"], token?: string) {
-  await syncStoredBookings(token);
+export async function persistBookingWithoutStorage(id: Booking["id"]) {
+  await syncStoredBookings();
   const row = getAllStoredBookings().find((booking) => booking.id === id);
   if (!row?.serverId || row.needsSync) {
     throw new Error(

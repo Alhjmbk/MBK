@@ -5,6 +5,7 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  uuid,
   varchar,
 } from "drizzle-orm/pg-core";
 
@@ -19,12 +20,21 @@ export const residents = pgTable(
     houseNo: varchar("house_no", { length: 80 }).notNull().default(""),
     passwordHash: varchar("password_hash", { length: 240 }).notNull(),
     status: varchar("status", { length: 20 }).notNull().default("PENDING"), // PENDING | APPROVED | REJECTED
+    approvalEmailKey: uuid("approval_email_key"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (table) => [uniqueIndex("residents_email_uidx").on(table.email)],
 );
+
+export const adminMembers = pgTable("admin_members", {
+  id: serial("id").primaryKey(),
+  emailKey: text("email_key").notNull().unique(),
+  email: text("email"),
+  label: text("label").notNull(),
+  role: text("role", { enum: ["super_admin", "admin"] }).notNull(),
+});
 
 export const bookings = pgTable(
   "bookings",

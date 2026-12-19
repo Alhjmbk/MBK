@@ -39,6 +39,7 @@ export function toResidentDTO(row: ResidentRow): ResidentRegistration {
     location: row.location,
     houseNo: row.houseNo ?? "",
     status,
+    approvalEmailPending: Boolean(row.approvalEmailKey),
     createdAt: row.createdAt.toISOString(),
   };
 }

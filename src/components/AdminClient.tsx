@@ -1,14 +1,14 @@
 "use client";
 
+import { AUTH_EVENTS, getUser, handleAuthCallback, logout, onAuthChange } from "@netlify/identity";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import SiteHeader, { JbnLogo } from "@/components/SiteHeader";
-import PasswordInput from "@/components/PasswordInput";
+import AdminMembers from "@/components/AdminMembers";
+import AdminSignIn from "@/components/AdminSignIn";
+import SiteHeader from "@/components/SiteHeader";
 import {
   COURTS,
   EMAIL_APPROVED_MESSAGE,
   EMAIL_APPROVED_SUBJECT,
-  EMAIL_REJECTED_MESSAGE,
-  EMAIL_REJECTED_SUBJECT,
   RESIDENT_LOCATIONS,
   SLOTS,
   formatDateLong,
@@ -19,208 +19,137 @@ import {
   type EmailNotification,
   type ResidentRegistration,
 } from "@/lib/constants";
-import {
-  useBookings,
-  useEmailNotifications,
-  useRegistrations,
-} from "@/hooks/use-bookings";
 import { useColorVersion } from "@/lib/theme-store";
-import {
-  addApprovedResidentByAdminLocal,
-  cancelStoredBooking,
-  clearAllLocalData,
-  mergeServerBookings,
-  mergeServerEmails,
-  mergeServerRegistrations,
-  refreshBookings,
-  updateRegistrationStatusLocal,
-  updateStoredBooking,
-} from "@/lib/booking-store";
-import {
-  adminBookingsUrl,
-  bookingFetch,
-  persistBookingWithoutStorage,
-  syncRegistrationsWithServer,
-  syncStoredBookings,
-} from "@/lib/booking-sync";
+import { clearAllLocalData, refreshBookings } from "@/lib/booking-store";
+import { bookingFetch } from "@/lib/booking-sync";
 
-const TOKEN_KEY = "jbn-padel-admin-token";
+type AdminRole = "super_admin" | "admin";
 
-function readStoredToken(): string | null {
-  try {
-    return window.localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
+type RegistrationResult = {
+  registration?: ResidentRegistration;
+  emailNotification?: EmailNotification | null;
+  error?: string;
+};
+
+function deliveryLabel(status?: string) {
+  switch (status) {
+    case "ACCEPTED_BY_RESEND": return "Accepted by Resend";
+    case "DELIVERY_FAILED": return "Email not confirmed";
+    case "NOT_CONFIGURED": return "Sender not configured";
+    default: return "Legacy delivery record";
   }
 }
 
-function writeStoredToken(token: string): void {
-  try {
-    window.localStorage.setItem(TOKEN_KEY, token);
-  } catch {
-    /* ignore */
+function approvalNotice(registration: ResidentRegistration, email?: EmailNotification | null) {
+  if (email?.deliveryStatus === "ACCEPTED_BY_RESEND") {
+    return `Registration approved for ${registration.fullName}. Resend accepted the email “${email.subject}”.`;
   }
-}
-
-function removeStoredToken(): void {
-  try {
-    window.localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    /* ignore */
+  if (email?.deliveryStatus === "NOT_CONFIGURED") {
+    return `Registration approved for ${registration.fullName}. Resend is not configured; the email was not sent.`;
   }
-}
-
-async function isTokenRejected(res: Response): Promise<boolean> {
-  if (res.status !== 401) return false;
-  try {
-    const data = (await res.clone().json()) as { error?: string };
-    return data?.error === "Unauthorized";
-  } catch {
-    return false;
+  if (registration.approvalEmailPending) {
+    return `Registration approved for ${registration.fullName}. Email acceptance could not be confirmed. Use Retry approval email.`;
   }
+  return `Registration approved for ${registration.fullName}.`;
 }
-
-
 
 export default function AdminClient() {
   const [ready, setReady] = useState(false);
-  const [token, setToken] = useState<string | null>(null);
-  const [password, setPassword] = useState("");
-  const [loggingIn, setLoggingIn] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
-
-  const bookings = useBookings();
-  const registrations = useRegistrations();
-  const emails = useEmailNotifications();
+  const [role, setRole] = useState<AdminRole | null>(null);
+  const [recoveryToken, setRecoveryToken] = useState<string | null>(null);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [registrations, setRegistrations] = useState<ResidentRegistration[]>([]);
+  const [emails, setEmails] = useState<EmailNotification[]>([]);
   const [colorVersion] = useColorVersion();
   const isBlue = colorVersion === "blue";
 
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [, setLastSentEmail] = useState<EmailNotification | null>(null);
-
-  // Search & Filter state for Bookings (Name, Date, House No, Court)
   const [searchQuery, setSearchQuery] = useState("");
   const [filterDate, setFilterDate] = useState("");
   const [filterHouseNo, setFilterHouseNo] = useState("");
-  const [filterCourt, setFilterCourt] = useState<string>("all");
-
-  // Slot Availability Monitor state
+  const [filterCourt, setFilterCourt] = useState("all");
   const [monitorDate, setMonitorDate] = useState("");
   const [monitorCourt, setMonitorCourt] = useState<Court>("Padel Court 1");
-
-  // Direct Add Resident form state
   const [newResName, setNewResName] = useState("");
   const [newResEmail, setNewResEmail] = useState("");
   const [newResLocation, setNewResLocation] = useState("Utako");
   const [newResHouseNo, setNewResHouseNo] = useState("");
-
-  // Email Settings (SMTP / Gmail / Resend) state
-  const [showEmailSettings, setShowEmailSettings] = useState(false);
-  const [smtpHost, setSmtpHost] = useState("smtp.gmail.com");
-  const [smtpPort, setSmtpPort] = useState("465");
-  const [smtpUser, setSmtpUser] = useState("");
-  const [smtpPass, setSmtpPass] = useState("");
-  const [resendApiKey, setResendApiKey] = useState("");
-  const [testEmailAddr, setTestEmailAddr] = useState("");
-  const [savingEmailSettings, setSavingEmailSettings] = useState(false);
-
-  const tokenRef = useRef<string | null>(null);
+  const [addingResident, setAddingResident] = useState(false);
   const latestRequest = useRef(0);
 
-  const applyToken = useCallback((next: string | null) => {
-    tokenRef.current = next;
-    setToken(next);
-  }, []);
-
   const endSession = useCallback((message?: string) => {
-    removeStoredToken();
-    tokenRef.current = null;
-    setToken(null);
+    latestRequest.current += 1;
+    setRole(null);
+    setBookings([]);
+    setRegistrations([]);
+    setEmails([]);
+    setLoading(false);
     setNotice(message ?? null);
-    setLoginError(message ?? null);
   }, []);
 
-  const fetchAdminData = useCallback(
-    async (authToken: string) => {
-      const requestId = ++latestRequest.current;
-      setLoading(true);
-      try {
-        refreshBookings();
-        await syncStoredBookings(authToken);
-        await syncRegistrationsWithServer(authToken);
-
-        const res = await bookingFetch(
-          adminBookingsUrl("/api/admin/bookings", authToken),
-          {
-            headers: { Authorization: `Bearer ${authToken}` },
-            cache: "no-store",
-          },
-        );
-        const rejected = await isTokenRejected(res);
-
-        if (requestId !== latestRequest.current || tokenRef.current !== authToken) {
-          return;
-        }
-
-        if (rejected) {
-          endSession("Your admin session has expired. Please log in again.");
-          return;
-        }
-        if (res.ok) {
-          const data = (await res.json()) as { bookings?: Booking[] };
-          if (requestId === latestRequest.current && tokenRef.current === authToken) {
-            mergeServerBookings(data.bookings);
-          }
-        }
-      } catch {
-        /* local bookings and registrations remain active */
-      } finally {
-        if (requestId === latestRequest.current) setLoading(false);
-      }
-    },
-    [endSession],
-  );
-
-  useEffect(() => {
-    setMonitorDate(todayISO());
-    const stored = readStoredToken();
-    if (stored) {
-      tokenRef.current = stored;
-      setToken(stored);
-      void fetchAdminData(stored);
-    }
-    setReady(true);
-  }, [fetchAdminData]);
-
-  useEffect(() => {
-    function onStorage(event: StorageEvent) {
-      if (event.key !== TOKEN_KEY) return;
-      if (event.newValue === null) {
-        tokenRef.current = null;
-        setToken(null);
-        setNotice(null);
+  const fetchAdminData = useCallback(async () => {
+    const requestId = ++latestRequest.current;
+    setLoading(true);
+    try {
+      const [bookingsResponse, registrationsResponse] = await Promise.all([
+        bookingFetch("/api/admin/bookings"),
+        bookingFetch("/api/admin/registrations"),
+      ]);
+      if (requestId !== latestRequest.current) return;
+      if ([bookingsResponse, registrationsResponse].some((response) => response.status === 401)) {
+        endSession("Your admin session has ended. Please sign in again.");
         return;
       }
-      if (event.newValue && tokenRef.current !== event.newValue) {
-        tokenRef.current = event.newValue;
-        setToken(event.newValue);
-        void fetchAdminData(event.newValue);
-      }
+      if (!bookingsResponse.ok || !registrationsResponse.ok) throw new Error("Could not refresh admin data.");
+      const [bookingData, registrationData] = await Promise.all([bookingsResponse.json(), registrationsResponse.json()]);
+      if (requestId !== latestRequest.current) return;
+      setBookings(bookingData.bookings);
+      setRegistrations(registrationData.registrations);
+      setEmails(registrationData.emails);
+    } catch {
+      if (requestId === latestRequest.current) setNotice("Could not refresh admin data. Please try again.");
+    } finally {
+      if (requestId === latestRequest.current) setLoading(false);
     }
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+  }, [endSession]);
+
+  const loadSession = useCallback(async () => {
+    const response = await bookingFetch("/api/admin/session");
+    if (!response.ok) return false;
+    const data = await response.json() as { role: AdminRole };
+    setNotice(null);
+    setRole(data.role);
+    void fetchAdminData();
+    return true;
   }, [fetchAdminData]);
 
   useEffect(() => {
-    if (!token) return;
-    const sync = () => {
-      void fetchAdminData(token);
-    };
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") sync();
-    }, 12000);
+    const authParams = new URLSearchParams(window.location.hash.slice(1));
+    async function initialize() {
+      try {
+        if (authParams.has("confirmation_token")) await handleAuthCallback();
+        const user = await getUser();
+        const token = authParams.get("recovery_token");
+        if (token) setRecoveryToken(token);
+        else if (user) await loadSession();
+      } catch {
+        setNotice("Could not restore your session. Please sign in again.");
+      } finally {
+        setReady(true);
+      }
+    }
+    void initialize();
+    return onAuthChange((event) => {
+      if (event === AUTH_EVENTS.LOGOUT) endSession();
+    });
+  }, [endSession, loadSession]);
+
+  useEffect(() => {
+    if (!role) return;
+    const sync = () => { if (document.visibilityState === "visible") void fetchAdminData(); };
+    const timer = window.setInterval(sync, 12000);
     window.addEventListener("online", sync);
     window.addEventListener("focus", sync);
     return () => {
@@ -228,213 +157,95 @@ export default function AdminClient() {
       window.removeEventListener("online", sync);
       window.removeEventListener("focus", sync);
     };
-  }, [token, fetchAdminData]);
+  }, [role, fetchAdminData]);
 
-  async function handleLogin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setLoggingIn(true);
-    setLoginError(null);
+  async function handleLogout() {
     try {
-      const res = await fetch("/api/admin/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-      const data = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setLoginError(data.error ?? "Login failed.");
-        return;
-      }
-      writeStoredToken(data.token);
-      applyToken(data.token);
-      setPassword("");
-      setNotice(null);
-      void fetchAdminData(data.token);
+      await logout();
+      setRecoveryToken(null);
+      endSession();
     } catch {
-      setLoginError("Network error. Please try again.");
-    } finally {
-      setLoggingIn(false);
+      setNotice("Could not sign out. Please try again.");
     }
   }
 
-  function handleLogout() {
-    endSession();
+  async function saveRegistration(path: string, method: "POST" | "PATCH", payload: object) {
+    const response = await bookingFetch(path, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (response.status === 401) {
+      endSession("Your admin session has ended. Please sign in again.");
+      return false;
+    }
+    const data = await response.json() as RegistrationResult;
+    if (!response.ok || !data.registration) throw new Error(data.error ?? "Could not save the registration.");
+    setNotice(data.registration.status === "APPROVED"
+      ? approvalNotice(data.registration, data.emailNotification)
+      : `Registration rejected for ${data.registration.fullName}.`);
+    await fetchAdminData();
+    return true;
   }
 
-  /* --------------------- Approve / Reject Registration --------------------- */
-  async function handleRegistrationDecision(
-    reg: ResidentRegistration,
-    decision: "APPROVED" | "REJECTED",
-  ) {
-    if (!token) return;
-    setBusyId(reg.id);
+  async function handleRegistrationDecision(registration: ResidentRegistration, status: "APPROVED" | "REJECTED") {
+    setBusyId(registration.id);
     setNotice(null);
     try {
-      const subject =
-        decision === "APPROVED" ? EMAIL_APPROVED_SUBJECT : EMAIL_REJECTED_SUBJECT;
-      const body =
-        decision === "APPROVED" ? EMAIL_APPROVED_MESSAGE : EMAIL_REJECTED_MESSAGE;
-
-      // 1. Update local state & show automatic email confirmation notice
-      const { emailNotification: localEmail } = updateRegistrationStatusLocal(
-        reg.id,
-        decision,
-      );
-      setLastSentEmail(localEmail);
-      setNotice(
-        `Registration for ${reg.fullName} ${decision}. Automatic email sent to ${reg.email} — Subject: "${subject}" | Body: "${body}"`,
-      );
-
-      // 2. Backend dispatches automatic email to resident's Gmail inbox
-      try {
-        const targetId = reg.serverId ?? reg.id;
-        const res = await bookingFetch(
-          adminBookingsUrl(`/api/admin/registrations/${targetId}`, token),
-          {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              status: decision,
-              email: reg.email,
-              fullName: reg.fullName,
-              location: reg.location,
-              houseNo: reg.houseNo,
-            }),
-          },
-        );
-        if (res.ok) {
-          const data = (await res.json()) as {
-            registration?: ResidentRegistration;
-            emailNotification?: EmailNotification;
-          };
-          if (data.registration) mergeServerRegistrations([data.registration]);
-          if (data.emailNotification) {
-            mergeServerEmails([data.emailNotification]);
-            setLastSentEmail(data.emailNotification);
-          }
-        }
-      } catch {
-        /* local decision and email notification already saved */
-      }
+      await saveRegistration(`/api/admin/registrations/${registration.id}`, "PATCH", { status });
     } catch (error) {
-      setNotice(
-        error instanceof Error ? error.message : "Could not update registration.",
-      );
+      setNotice(error instanceof Error ? error.message : "Could not save the registration.");
+      await fetchAdminData();
     } finally {
       setBusyId(null);
     }
   }
 
-  async function handleSaveEmailSettings(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!token) return;
-    setSavingEmailSettings(true);
-    setNotice(null);
-    try {
-      const res = await bookingFetch(
-        adminBookingsUrl("/api/admin/email-settings", token),
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            smtpHost,
-            smtpPort,
-            smtpUser,
-            smtpPass,
-            resendApiKey,
-            testEmail: testEmailAddr,
-          }),
-        },
-      );
-      const data = (await res.json()) as {
-        ok?: boolean;
-        testResult?: EmailNotification;
-      };
-      if (data.testResult) {
-        mergeServerEmails([data.testResult]);
-        setLastSentEmail(data.testResult);
-        setNotice(
-          `Email settings saved & test email sent to ${data.testResult.recipientEmail} (${data.testResult.deliveryStatus}).`,
-        );
-      } else {
-        setNotice("Email delivery settings saved.");
-      }
-    } catch {
-      setNotice("Could not save email settings.");
-    } finally {
-      setSavingEmailSettings(false);
-    }
-  }
-
   async function handleResetAllTestData() {
-    if (!token) return;
-    const ok = window.confirm(
-      "Delete ALL test bookings and registrations so the Admin dashboard starts completely empty (0 bookings)?",
-    );
-    if (!ok) return;
-    clearAllLocalData();
+    if (role !== "super_admin" || !window.confirm("Delete all bookings, resident registrations and email history?")) return;
     try {
-      await bookingFetch(adminBookingsUrl("/api/admin/reset", token), {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const response = await bookingFetch("/api/admin/reset", { method: "POST" });
+      if (!response.ok) throw new Error("Could not clear test data.");
+      clearAllLocalData();
+      await fetchAdminData();
+      setNotice("Test bookings and registrations were cleared.");
     } catch {
-      /* local data already cleared */
+      setNotice("Could not clear test data.");
     }
-    setLastSentEmail(null);
-    setNotice("All test bookings and registrations have been cleared (0 bookings).");
   }
 
   async function handleAddApprovedResident(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!token || newResName.trim().length < 2) return;
-    const created = addApprovedResidentByAdminLocal({
-      fullName: newResName,
-      email: newResEmail,
-      location: newResLocation,
-      houseNo: newResHouseNo,
-    });
-    setNewResName("");
-    setNewResEmail("");
-    setNewResHouseNo("");
-    setNotice(
-      `${created.fullName} added to Approved Resident List & confirmation email sent.`,
-    );
-    void syncRegistrationsWithServer(token);
+    setAddingResident(true);
+    setNotice(null);
+    try {
+      const saved = await saveRegistration("/api/admin/registrations", "POST", {
+        fullName: newResName, email: newResEmail, location: newResLocation, houseNo: newResHouseNo,
+      });
+      if (saved) {
+        setNewResName("");
+        setNewResEmail("");
+        setNewResHouseNo("");
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not add the resident.");
+    } finally {
+      setAddingResident(false);
+    }
   }
 
   async function cancelBooking(booking: Booking) {
-    if (!token) return;
-    const ok = window.confirm(
-      `Cancel this booking?\n\n${booking.fullName}\n${booking.court} · ${formatDateLong(booking.date)} · ${booking.slot}`,
-    );
-    if (!ok) return;
+    if (!window.confirm(`Cancel this booking?\n\n${booking.fullName}\n${booking.court} · ${formatDateLong(booking.date)} · ${booking.slot}`)) return;
     setBusyId(booking.id);
     setNotice(null);
     try {
-      const persisted = await cancelStoredBooking(booking.id);
-      if (!persisted) {
-        try {
-          await persistBookingWithoutStorage(booking.id, token);
-        } catch (error) {
-          updateStoredBooking(booking.id, (latest) => ({ ...latest, deleted: false }));
-          throw error;
-        }
-      }
-      setNotice(`Booking for ${booking.fullName} cancelled and deleted.`);
-      void syncStoredBookings(token);
-    } catch (error) {
-      setNotice(
-        error instanceof Error
-          ? error.message
-          : "Could not cancel this booking. Please try again.",
-      );
+      const response = await bookingFetch(`/api/admin/bookings/${booking.id}`, { method: "DELETE" });
+      if (!response.ok) throw new Error("Could not cancel this booking.");
+      await fetchAdminData();
+      refreshBookings();
+      setNotice(`Booking for ${booking.fullName} was cancelled.`);
+    } catch {
+      setNotice("Could not cancel this booking. Please try again.");
     } finally {
       setBusyId(null);
     }
@@ -502,74 +313,7 @@ export default function AdminClient() {
     );
   }
 
-  if (!token) {
-    return (
-      <div className={`min-h-screen ${isBlue ? "bg-white" : "bg-slate-50"}`}>
-        <SiteHeader active="admin" />
-        <main className="mx-auto flex max-w-md flex-col px-4 py-14 sm:py-20">
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-md sm:p-8">
-            <JbnLogo size="md" />
-            <h1
-              className={`mt-5 text-2xl font-black tracking-tight ${
-                isBlue ? "text-[#0A2A6B]" : "text-pitch-900"
-              }`}
-            >
-              Admin Access
-            </h1>
-            <p className="mt-2 text-sm text-slate-600">
-              Enter the JBN Admin password to approve resident registrations and monitor padel court bookings.
-            </p>
-
-            <form onSubmit={handleLogin} className="mt-6 space-y-4">
-              <div>
-                <label
-                  htmlFor="admin-password"
-                  className={`mb-1.5 block text-sm font-bold ${
-                    isBlue ? "text-[#0A2A6B]" : "text-slate-700"
-                  }`}
-                >
-                  Password
-                </label>
-                <PasswordInput
-                  id="admin-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoFocus
-                  autoComplete="current-password"
-                  placeholder="••••••••••"
-                  inputClassName="w-full rounded-2xl border-2 border-slate-200 bg-white py-3 pr-11 pl-4 text-base outline-none transition focus:border-[#0A2A6B]"
-                />
-              </div>
-
-              {loginError ? (
-                <p className="rounded-2xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-medium text-red-700">
-                  {loginError}
-                </p>
-              ) : null}
-
-              <button
-                type="submit"
-                disabled={loggingIn || !password}
-                className={`w-full rounded-2xl px-6 py-3.5 text-base font-extrabold text-white shadow-lg transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                  isBlue
-                    ? "bg-[#0A2A6B] shadow-[#0A2A6B]/25 hover:bg-[#1A2E6B]"
-                    : "bg-pitch-600 shadow-pitch-600/25 hover:bg-pitch-700"
-                }`}
-              >
-                {loggingIn ? "Checking…" : "Login"}
-              </button>
-              <p className="mt-3 text-center text-xs text-slate-500">
-                Demo password: JBN2026
-              </p>
-            </form>
-          </div>
-          <p className="mt-5 text-center text-xs text-slate-500">
-            JBN Padel Court · For JBN Residents Only
-          </p>
-        </main>
-      </div>
-    );
-  }
+  if (!role) return <AdminSignIn onSignIn={loadSession} message={notice} recoveryToken={recoveryToken} />;
 
   /* ----------------------------- Dashboard view ---------------------------- */
   return (
@@ -579,7 +323,7 @@ export default function AdminClient() {
         right={
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={() => void handleLogout()}
             className={`rounded-lg px-3 py-2 text-sm font-extrabold transition ${
               isBlue
                 ? "border-2 border-[#0A2A6B] bg-white text-[#0A2A6B] hover:bg-[#0A2A6B]/5"
@@ -601,7 +345,7 @@ export default function AdminClient() {
                   : "bg-pitch-100 text-pitch-800"
               }`}
             >
-              JBN Admin Portal
+              {role === "super_admin" ? "Super Admin" : "Admin"} · JBN Admin Portal
             </span>
             <h1
               className={`mt-3 text-2xl font-black tracking-tight sm:text-3xl ${
@@ -611,31 +355,16 @@ export default function AdminClient() {
               Registrations &amp; Bookings Monitor
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Approve resident registrations (sends automated email) and monitor auto-confirmed court bookings.
+              Approve resident registrations and send approval emails through Resend. Monitor confirmed court bookings.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {role === "super_admin" ? (
+              <button type="button" onClick={() => void handleResetAllTestData()} className="rounded-xl border-2 border-red-200 bg-white px-3.5 py-2.5 text-xs font-extrabold text-red-600 transition hover:bg-red-50">Clear Test Data</button>
+            ) : null}
             <button
               type="button"
-              onClick={() => setShowEmailSettings((prev) => !prev)}
-              className={`rounded-xl border-2 bg-white px-3.5 py-2.5 text-xs font-extrabold transition sm:text-sm ${
-                isBlue
-                  ? "border-[#0A2A6B] text-[#0A2A6B] hover:bg-[#0A2A6B]/5"
-                  : "border-pitch-200 text-pitch-800 hover:bg-pitch-50"
-              }`}
-            >
-              📧 Email Settings (SMTP / Gmail)
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleResetAllTestData()}
-              className="rounded-xl border-2 border-red-200 bg-white px-3.5 py-2.5 text-xs font-extrabold text-red-600 transition hover:border-red-400 hover:bg-red-50 sm:text-sm"
-            >
-              Clear Test Data
-            </button>
-            <button
-              type="button"
-              onClick={() => token && void fetchAdminData(token)}
+              onClick={() => void fetchAdminData()}
               className={`rounded-xl border-2 bg-white px-4 py-2.5 text-xs font-extrabold transition sm:text-sm ${
                 isBlue
                   ? "border-[#0A2A6B] text-[#0A2A6B] hover:bg-[#0A2A6B]/5"
@@ -647,116 +376,7 @@ export default function AdminClient() {
           </div>
         </div>
 
-        {/* Optional SMTP / Gmail App Password / Resend API Setup Panel */}
-        {showEmailSettings ? (
-          <section className="mt-6 rounded-3xl border-2 border-jbn-300 bg-white p-5 shadow-md sm:p-6">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-black text-jbn-950 sm:text-lg">
-                  📧 Configure Direct Inbox Email Sender (Gmail SMTP or Resend API)
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-600">
-                  Enter a Gmail address + 16-character Gmail App Password (or a Resend API Key) so every Approve / Reject sends directly from your verified domain to the resident’s Primary Inbox (never Spam).
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowEmailSettings(false)}
-                className="text-xs font-bold text-slate-500 hover:text-slate-800"
-              >
-                Close
-              </button>
-            </div>
-            <form
-              onSubmit={handleSaveEmailSettings}
-              className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
-            >
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  SMTP Host
-                </label>
-                <input
-                  type="text"
-                  value={smtpHost}
-                  onChange={(e) => setSmtpHost(e.target.value)}
-                  placeholder="smtp.gmail.com"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  SMTP Port
-                </label>
-                <input
-                  type="text"
-                  value={smtpPort}
-                  onChange={(e) => setSmtpPort(e.target.value)}
-                  placeholder="465"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Gmail / SMTP Username
-                </label>
-                <input
-                  type="email"
-                  value={smtpUser}
-                  onChange={(e) => setSmtpUser(e.target.value)}
-                  placeholder="your.club@gmail.com"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Gmail App Password / SMTP Password
-                </label>
-                <input
-                  type="password"
-                  value={smtpPass}
-                  onChange={(e) => setSmtpPass(e.target.value)}
-                  placeholder="16-char Google App Password"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Or Resend API Key (Optional)
-                </label>
-                <input
-                  type="password"
-                  value={resendApiKey}
-                  onChange={(e) => setResendApiKey(e.target.value)}
-                  placeholder="re_xxxxxxxxx"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Send Test Email To (Optional)
-                </label>
-                <input
-                  type="email"
-                  value={testEmailAddr}
-                  onChange={(e) => setTestEmailAddr(e.target.value)}
-                  placeholder="resident@gmail.com"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold"
-                />
-              </div>
-              <div className="sm:col-span-2 lg:col-span-3">
-                <button
-                  type="submit"
-                  disabled={savingEmailSettings}
-                  className="rounded-xl bg-pitch-600 px-5 py-2.5 text-xs font-extrabold text-white transition hover:bg-pitch-700 disabled:opacity-60"
-                >
-                  {savingEmailSettings
-                    ? "Saving & Sending…"
-                    : "Save Email Settings & Send Test Email"}
-                </button>
-              </div>
-            </form>
-          </section>
-        ) : null}
+        {role === "super_admin" ? <AdminMembers /> : null}
 
         {/* Summary Stats */}
         <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -840,11 +460,11 @@ export default function AdminClient() {
                     <div className="mt-4 grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        disabled={isBusy || reg.status === "APPROVED"}
+                        disabled={isBusy || (reg.status === "APPROVED" && !reg.approvalEmailPending)}
                         onClick={() => void handleRegistrationDecision(reg, "APPROVED")}
                         className="rounded-xl bg-pitch-600 px-3 py-2 text-xs font-extrabold text-white transition hover:bg-pitch-700 disabled:opacity-50"
                       >
-                        {reg.status === "APPROVED" ? "Approved ✓" : "Approve"}
+                        {reg.approvalEmailPending ? "Retry approval email" : reg.status === "APPROVED" ? "Approved" : "Approve"}
                       </button>
                       <button
                         type="button"
@@ -856,24 +476,8 @@ export default function AdminClient() {
                       </button>
                     </div>
 
-                    {reg.status !== "PENDING" ? (
-                      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
-                        <span className="text-[11px] font-bold text-pitch-800">
-                          ✓ Automatic Email Sent to {reg.email}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleRegistrationDecision(
-                              reg,
-                              reg.status === "REJECTED" ? "REJECTED" : "APPROVED",
-                            )
-                          }
-                          className="text-[11px] font-bold text-slate-600 hover:text-slate-900 hover:underline"
-                        >
-                          🔄 Resend Email
-                        </button>
-                      </div>
+                    {reg.approvalEmailPending ? (
+                      <p className="mt-2 text-xs font-semibold text-amber-800">Approval email is pending. Retry from this card.</p>
                     ) : null}
                   </article>
                 );
@@ -900,9 +504,10 @@ export default function AdminClient() {
               />
               <input
                 type="email"
+                required
                 value={newResEmail}
                 onChange={(e) => setNewResEmail(e.target.value)}
-                placeholder="Email Address"
+                placeholder="Email Address *"
                 className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold outline-none focus:border-jbn-600"
               />
               <select
@@ -918,9 +523,10 @@ export default function AdminClient() {
               </select>
               <button
                 type="submit"
+                disabled={addingResident}
                 className="rounded-xl bg-jbn-800 px-4 py-2 text-xs font-extrabold text-white transition hover:bg-jbn-700"
               >
-                + Add Resident
+                {addingResident ? "Adding…" : "+ Add Resident"}
               </button>
             </div>
           </form>
@@ -930,7 +536,7 @@ export default function AdminClient() {
         {emails.length > 0 ? (
           <section className="mt-6 rounded-3xl border border-jbn-100 bg-white p-5 shadow-sm sm:p-6">
             <h2 className="text-base font-extrabold text-jbn-950">
-              📧 Sent Email Notifications ({emails.length})
+              Email Activity ({emails.length})
             </h2>
             <div className="mt-3 space-y-2.5">
               {emails.slice(0, 8).map((em) => (
@@ -948,8 +554,8 @@ export default function AdminClient() {
                     <div className="text-slate-600">Body: “{em.body}”</div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-pitch-100 px-2.5 py-0.5 text-[10px] font-extrabold text-pitch-800">
-                      ✓ Sent Automatically ({em.type})
+                    <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${em.deliveryStatus === "ACCEPTED_BY_RESEND" ? "bg-pitch-100 text-pitch-800" : "bg-slate-100 text-slate-700"}`}>
+                      {deliveryLabel(em.deliveryStatus)}
                     </span>
                   </div>
                 </div>
@@ -973,7 +579,7 @@ export default function AdminClient() {
               <input
                 type="date"
                 aria-label="Monitor Date"
-                value={monitorDate}
+                value={monitorDate || todayISO()}
                 onChange={(e) => setMonitorDate(e.target.value)}
                 className="rounded-xl border-2 border-slate-200 bg-white px-3 py-2 text-xs font-bold outline-none focus:border-jbn-600"
               />
@@ -1189,9 +795,6 @@ export default function AdminClient() {
                         </p>
                       </div>
 
-                      {b.syncError ? (
-                        <p className="mt-2 text-xs text-red-700">{b.syncError}</p>
-                      ) : null}
                       <div className="mt-4 flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 rounded-xl border border-pitch-200 bg-white px-3 py-2 text-xs font-bold text-pitch-800">
                           ✓ Auto-Confirmed

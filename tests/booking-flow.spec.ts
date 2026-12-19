@@ -1,6 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 
 const BASE = process.env.TEST_BASE_URL ?? "http://127.0.0.1:3000";
+const adminEmail = process.env.TEST_ADMIN_EMAIL;
+const adminPassword = process.env.TEST_ADMIN_PASSWORD;
+const approvalRecipient = process.env.TEST_APPROVAL_RECIPIENT;
 test.use({ baseURL: BASE });
 test.setTimeout(90000);
 
@@ -12,7 +15,8 @@ function dateAhead(days = 25) {
 
 async function loginAdmin(page: Page) {
   await page.goto("/admin");
-  await expect(page.getByText("Demo password: JBN2026")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Admin Access" })).toBeVisible();
+  await page.getByLabel("Admin email").fill(adminEmail!);
   const pwInput = page.getByLabel("Password", { exact: true });
   await expect(pwInput).toHaveAttribute("type", "password");
   // Test eye icon on Admin Login
@@ -21,8 +25,8 @@ async function loginAdmin(page: Page) {
   await page.getByRole("button", { name: "Hide password" }).click();
   await expect(pwInput).toHaveAttribute("type", "password");
 
-  await pwInput.fill("JBN2026");
-  await page.getByRole("button", { name: "Login", exact: true }).click();
+  await pwInput.fill(adminPassword!);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Registrations & Bookings Monitor" }),
   ).toBeVisible();
@@ -32,10 +36,11 @@ function stat(page: Page, label: string) {
   return page.getByText(label, { exact: true }).locator("..").locator("div").first();
 }
 
-test("Show/Hide password eye icons work on Register, Login, and Admin Login, and Approve/Reject sends automatic email without Webmail/Mail App buttons", async ({
+test("Resident registers, receives approval through Resend, and books a court", async ({
   context,
   page: resident,
 }) => {
+  test.skip(!adminEmail || !adminPassword || !approvalRecipient, "Requires a test deployment with a verified admin and a test inbox.");
   await resident.setViewportSize({ width: 1280, height: 860 });
   await resident.goto("/");
   await expect(resident.getByText("JBN PADEL", { exact: true }).first()).toBeVisible();
@@ -71,7 +76,7 @@ test("Show/Hide password eye icons work on Register, Login, and Admin Login, and
   await resident.getByRole("button", { name: "Hide password" }).click();
   await expect(regPw).toHaveAttribute("type", "password");
 
-  const uniqueEmail = `resident.${Date.now()}@jbn.com`;
+  const uniqueEmail = approvalRecipient!;
   await resident.getByLabel("Full Name *").fill("Musa Ibrahim");
   await resident.getByLabel("Email *").fill(uniqueEmail);
   await resident.getByRole("button", { name: "Gwarimpa", exact: true }).click();
@@ -93,7 +98,7 @@ test("Show/Hide password eye icons work on Register, Login, and Admin Login, and
   await regCard.getByRole("button", { name: "Approve", exact: true }).click();
 
   await expect(admin.getByRole("status")).toContainText(
-    'Subject: "Your JBN Registration Approved"',
+    "Resend accepted the email",
   );
   await expect(admin.getByText(/Open Sent Email in Webmail/i)).toHaveCount(0);
   await expect(admin.getByText(/Send Direct via Mail App/i)).toHaveCount(0);
