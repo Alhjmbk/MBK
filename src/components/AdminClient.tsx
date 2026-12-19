@@ -117,7 +117,8 @@ export default function AdminClient() {
 
   const loadSession = useCallback(async () => {
     const response = await bookingFetch("/api/admin/session");
-    if (!response.ok) return false;
+    if (response.status === 401) return false;
+    if (!response.ok) throw new Error("Could not load admin session.");
     const data = await response.json() as { role: AdminRole };
     setNotice(null);
     setRole(data.role);
